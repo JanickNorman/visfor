@@ -25,9 +25,9 @@ dependencies = [
     # ML / CV
     "torch==2.2.2",
     "torchvision==0.17.2",
-    "opencv-python-headless",
+    "opencv-python-headless<4.10",
     "Pillow",
-    "numpy",
+    "numpy<2",
     "scikit-learn",
 
     # OCR
