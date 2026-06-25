@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en" x-data="app()" x-init="init()">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>visfor — Visual Forensics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    .drop-zone.drag-over { @apply border-blue-500 bg-blue-50; }
+  </style>
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-800 font-sans">
+
+<!-- Header -->
+<header class="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3">
+  <div class="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
+    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+    </svg>
+  </div>
+  <div>
+    <h1 class="text-lg font-bold text-gray-900">visfor</h1>
+    <p class="text-xs text-gray-500">Visual Forensics — Document Fraud Detection</p>
+  </div>
+  <div class="ml-auto flex gap-2">
+    <span x-show="modelStatus.resnet50" class="text-xs px-2 py-1 rounded-full"
+      :class="modelStatus.resnet50 === 'LOADED' ? 'bg-green-100 text-green-700' : modelStatus.resnet50 === 'FALLBACK' ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'">
+      ResNet: <span x-text="modelStatus.resnet50"></span>
+    </span>
+    <span x-show="modelStatus.isolation_forest" class="text-xs px-2 py-1 rounded-full"
+      :class="modelStatus.isolation_forest === 'LOADED' ? 'bg-green-100 text-green-700' : modelStatus.isolation_forest === 'FALLBACK' ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'">
+      IF: <span x-text="modelStatus.isolation_forest"></span>
+    </span>
+  </div>
+</header>
+
+<main class="max-w-5xl mx-auto px-4 py-8 space-y-8">
+
+  <!-- Upload Section -->
+  <section class="bg-white rounded-xl border border-gray-200 p-6">
+    <h2 class="text-base font-semibold mb-4">Analyze Document</h2>
+
+    <!-- Drop Zone -->
+    <div
+      class="drop-zone border-2 border-dashed border-gray-300 rounded-lg p-8 text-center cursor-pointer hover:border-blue-400 transition-colors"
+      @dragover.prevent="$el.classList.add('drag-over')"
+      @dragleave="$el.classList.remove('drag-over')"
+      @drop.prevent="handleDrop($event)"
+      @click="$refs.fileInput.click()"
+    >
+      <input type="file" x-ref="fileInput" class="hidden"
+        accept="image/jpeg,image/png,application/pdf"
+        @change="handleFileSelect($event)" />
+
+      <template x-if="!selectedFile">
+        <div>
+          <svg class="w-12 h-12 mx-auto text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+          </svg>
+          <p class="text-sm text-gray-500">Drop a JPEG, PNG, or PDF here, or <span class="text-blue-600 underline">click to browse</span></p>
+        </div>
+      </template>
+
+      <template x-if="selectedFile">
+        <div class="flex items-center justify-center gap-3">
+          <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <div class="text-left">
+            <p class="text-sm font-medium text-gray-900" x-text="selectedFile.name"></p>
+            <p class="text-xs text-gray-500" x-text="formatSize(selectedFile.size)"></p>
+          </div>
+          <button @click.stop="clearFile()" class="ml-2 text-gray-400 hover:text-red-500">✕</button>
+        </div>
+      </template>
+    </div>
+
+    <!-- Options -->
+    <div class="mt-4 flex flex-wrap gap-4 items-end">
+      <div>
+        <label class="block text-xs font-medium text-gray-600 mb-1">Document Type</label>
+        <select x-model="docType" class="text-sm border border-gray-300 rounded-md px-3 py-1.5">
+          <option value="receipt">Receipt (Kuitansi)</option>
+          <option value="invoice">Invoice</option>
+          <option value="generic">Generic Document</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-gray-600 mb-1">Language</label>
+        <select x-model="language" class="text-sm border border-gray-300 rounded-md px-3 py-1.5">
+          <option value="auto">Auto</option>
+          <option value="id">Indonesian</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <button
+        @click="analyze()"
+        :disabled="!selectedFile || loading"
+        class="ml-auto px-5 py-2 rounded-lg text-sm font-medium transition-colors"
+        :class="(!selectedFile || loading) ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700'"
+      >
+        <span x-show="!loading">Analyze</span>
+        <span x-show="loading" class="flex items-center gap-2">
+          <svg class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+          </svg>
+          Analyzing…
+        </span>
+      </button>
+    </div>
+
+    <!-- Error -->
+    <div x-show="errorMsg" x-cloak class="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700" x-text="errorMsg"></div>
+  </section>
+
+  <!-- Results Panel -->
+  <section x-show="result" x-cloak class="bg-white rounded-xl border border-gray-200 p-6 space-y-6">
+    <!-- Score header -->
+    <div class="flex items-center gap-6">
+      <!-- Gauge -->
+      <div class="flex flex-col items-center">
+        <div class="relative w-24 h-24">
+          <svg class="w-24 h-24 -rotate-90" viewBox="0 0 36 36">
+            <circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3"/>
+            <circle cx="18" cy="18" r="15.9155" fill="none"
+              :stroke="scoreColor(result?.fraud_score)"
+              stroke-width="3"
+              stroke-dasharray="100"
+              :stroke-dashoffset="100 - (result?.fraud_score || 0)"
+              stroke-linecap="round" />
+          </svg>
+          <div class="absolute inset-0 flex items-center justify-center">
+            <span class="text-xl font-bold" :class="scoreTextColor(result?.fraud_score)" x-text="Math.round(result?.fraud_score || 0)"></span>
+          </div>
+        </div>
+        <span class="text-xs text-gray-500 mt-1">Fraud Score</span>
+      </div>
+
+      <div>
+        <span class="inline-block px-3 py-1 rounded-full text-sm font-semibold"
+          :class="verdictClass(result?.verdict)"
+          x-text="result?.verdict"></span>
+        <p class="text-sm text-gray-600 mt-1" x-text="result?.filename"></p>
+        <p class="text-xs text-gray-400" x-text="`Processed in ${result?.processing_time_ms}ms`"></p>
+      </div>
+    </div>
+
+    <!-- Layer Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <!-- Forensics -->
+      <div class="border border-gray-200 rounded-lg p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-semibold">Layer 1: Visual Forensics</h3>
+          <span class="text-sm font-bold" :class="scoreTextColor(result?.layers?.forensics?.score)" x-text="Math.round(result?.layers?.forensics?.score || 0)"></span>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-gray-500">ELA Tamper Prob.</span>
+            <span x-text="pct(result?.layers?.forensics?.ela?.tamper_probability)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Splice Probability</span>
+            <span x-text="pct(result?.layers?.forensics?.sensor_noise?.splice_probability)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Copy-Move Prob.</span>
+            <span x-text="pct(result?.layers?.forensics?.copy_move?.clone_probability)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">EXIF Integrity</span>
+            <span x-text="pct(result?.layers?.forensics?.exif?.integrity_score)"></span>
+          </div>
+          <template x-if="result?.layers?.forensics?.exif?.editing_software_detected">
+            <div class="mt-2 p-2 bg-red-50 rounded text-red-600">
+              ⚠ <span x-text="result?.layers?.forensics?.exif?.software_found || 'Editing software detected'"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Extraction -->
+      <div class="border border-gray-200 rounded-lg p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-semibold">Layer 2: Extraction</h3>
+          <span class="text-xs text-gray-500">OCR <span x-text="pct(result?.layers?.extraction?.confidence)"></span></span>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-gray-500">Vendor</span>
+            <span class="truncate max-w-24 text-right" x-text="result?.layers?.extraction?.vendor_name || '—'"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Date</span>
+            <span x-text="result?.layers?.extraction?.date || '—'"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Subtotal</span>
+            <span x-text="idr(result?.layers?.extraction?.subtotal)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Tax (PPN)</span>
+            <span x-text="idr(result?.layers?.extraction?.tax)"></span>
+          </div>
+          <div class="flex justify-between font-semibold">
+            <span class="text-gray-500">Total</span>
+            <span x-text="idr(result?.layers?.extraction?.total)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Line Items</span>
+            <span x-text="(result?.layers?.extraction?.line_items?.length || 0) + ' items'"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Statistical -->
+      <div class="border border-gray-200 rounded-lg p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-semibold">Layer 3: Statistical ML</h3>
+          <span class="text-sm font-bold" :class="scoreTextColor(result?.layers?.statistical?.score)" x-text="Math.round(result?.layers?.statistical?.score || 0)"></span>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-gray-500">Math Checks</span>
+            <span :class="result?.layers?.statistical?.math_validation?.all_pass ? 'text-green-600' : 'text-red-600'"
+              x-text="result?.layers?.statistical?.math_validation?.all_pass ? '✓ Pass' : '✗ Fail'"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Rule Violations</span>
+            <span :class="result?.layers?.statistical?.rule_engine?.all_pass ? 'text-green-600' : 'text-red-600'"
+              x-text="(result?.layers?.statistical?.rule_engine?.violations?.length || 0) + ' violations'"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">Anomaly Score</span>
+            <span x-text="pct(result?.layers?.statistical?.anomaly_detection?.anomaly_score)"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">IF Model</span>
+            <span x-text="result?.layers?.statistical?.anomaly_detection?.model_status || '—'"></span>
+          </div>
+          <template x-if="result?.layers?.statistical?.rule_engine?.violations?.length">
+            <div class="mt-2 space-y-1">
+              <template x-for="v in result.layers.statistical.rule_engine.violations" :key="v.rule">
+                <div class="p-1.5 bg-amber-50 rounded text-amber-700 text-xs">⚠ <span x-text="v.detail"></span></div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- History -->
+  <section class="bg-white rounded-xl border border-gray-200 p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-semibold">Past Analyses</h2>
+      <div class="flex gap-2 items-center">
+        <select x-model="historyFilter" @change="loadHistory()" class="text-xs border border-gray-300 rounded px-2 py-1">
+          <option value="">All verdicts</option>
+          <option value="AUTHENTIC">AUTHENTIC</option>
+          <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+          <option value="SUSPICIOUS">SUSPICIOUS</option>
+          <option value="LIKELY_FRAUDULENT">LIKELY_FRAUDULENT</option>
+        </select>
+        <button @click="loadHistory()" class="text-xs text-blue-600 hover:underline">Refresh</button>
+      </div>
+    </div>
+
+    <div x-show="history.length === 0" class="text-center py-8 text-sm text-gray-400">No analyses yet</div>
+
+    <div x-show="history.length > 0" class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-left text-xs text-gray-500 border-b border-gray-100">
+            <th class="pb-2 font-medium">File</th>
+            <th class="pb-2 font-medium">Type</th>
+            <th class="pb-2 font-medium">Score</th>
+            <th class="pb-2 font-medium">Verdict</th>
+            <th class="pb-2 font-medium">Date</th>
+            <th class="pb-2 font-medium"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="item in history" :key="item.analysis_id">
+            <tr class="border-b border-gray-50 hover:bg-gray-50">
+              <td class="py-2 max-w-xs truncate" x-text="item.filename"></td>
+              <td class="py-2 text-gray-500" x-text="item.document_type"></td>
+              <td class="py-2 font-mono font-semibold" :class="scoreTextColor(item.fraud_score)" x-text="Math.round(item.fraud_score)"></td>
+              <td class="py-2">
+                <span class="px-2 py-0.5 rounded-full text-xs font-medium"
+                  :class="verdictClass(item.verdict)"
+                  x-text="item.verdict"></span>
+              </td>
+              <td class="py-2 text-gray-500 text-xs" x-text="new Date(item.created_at).toLocaleString()"></td>
+              <td class="py-2">
+                <button @click="deleteItem(item.analysis_id)" class="text-xs text-gray-400 hover:text-red-500">Delete</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<script>
+function app() {
+  return {
+    selectedFile: null,
+    docType: 'receipt',
+    language: 'auto',
+    loading: false,
+    result: null,
+    errorMsg: '',
+    history: [],
+    historyFilter: '',
+    modelStatus: {},
+
+    async init() {
+      await this.loadHistory();
+      await this.loadHealth();
+    },
+
+    handleFileSelect(e) {
+      const file = e.target.files[0];
+      if (file) { this.selectedFile = file; this.result = null; this.errorMsg = ''; }
+    },
+
+    handleDrop(e) {
+      const file = e.dataTransfer.files[0];
+      if (file) { this.selectedFile = file; this.result = null; this.errorMsg = ''; }
+    },
+
+    clearFile() {
+      this.selectedFile = null;
+      this.$refs.fileInput.value = '';
+    },
+
+    async analyze() {
+      if (!this.selectedFile) return;
+      this.loading = true;
+      this.errorMsg = '';
+      this.result = null;
+
+      const fd = new FormData();
+      fd.append('file', this.selectedFile);
+      fd.append('document_type', this.docType);
+      fd.append('language', this.language);
+
+      try {
+        const resp = await fetch('/api/v1/analyze', { method: 'POST', body: fd });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(err.detail || resp.statusText);
+        }
+        this.result = await resp.json();
+        await this.loadHistory();
+      } catch (e) {
+        this.errorMsg = e.message || 'Analysis failed';
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async loadHistory() {
+      const qs = this.historyFilter ? `?verdict=${this.historyFilter}&limit=20` : '?limit=20';
+      const resp = await fetch(`/api/v1/results${qs}`).catch(() => null);
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.history = data.items || [];
+      }
+    },
+
+    async loadHealth() {
+      const resp = await fetch('/api/v1/health').catch(() => null);
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.modelStatus = data.models || {};
+      }
+    },
+
+    async deleteItem(id) {
+      await fetch(`/api/v1/results/${id}`, { method: 'DELETE' });
+      await this.loadHistory();
+    },
+
+    scoreColor(score) {
+      if (!score && score !== 0) return '#9ca3af';
+      if (score <= 30) return '#22c55e';
+      if (score <= 60) return '#eab308';
+      if (score <= 80) return '#f97316';
+      return '#ef4444';
+    },
+
+    scoreTextColor(score) {
+      if (!score && score !== 0) return 'text-gray-400';
+      if (score <= 30) return 'text-green-600';
+      if (score <= 60) return 'text-yellow-600';
+      if (score <= 80) return 'text-orange-500';
+      return 'text-red-600';
+    },
+
+    verdictClass(v) {
+      const map = {
+        AUTHENTIC: 'bg-green-100 text-green-700',
+        NEEDS_REVIEW: 'bg-yellow-100 text-yellow-700',
+        SUSPICIOUS: 'bg-orange-100 text-orange-700',
+        LIKELY_FRAUDULENT: 'bg-red-100 text-red-700',
+      };
+      return map[v] || 'bg-gray-100 text-gray-700';
+    },
+
+    pct(v) {
+      if (v === null || v === undefined) return '—';
+      return (v * 100).toFixed(1) + '%';
+    },
+
+    idr(v) {
+      if (v === null || v === undefined) return '—';
+      return 'Rp ' + Math.round(v).toLocaleString('id-ID');
+    },
+
+    formatSize(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    },
+  };
+}
+</script>
+
+</body>
+</html>
